@@ -30,6 +30,7 @@ import (
 	"github.com/asdf-vm/asdf/internal/resolve"
 	"github.com/asdf-vm/asdf/internal/shims"
 	"github.com/asdf-vm/asdf/internal/toolversions"
+	"github.com/asdf-vm/asdf/internal/vars"
 	"github.com/asdf-vm/asdf/internal/versions"
 	"github.com/urfave/cli/v3"
 )
@@ -155,6 +156,13 @@ func Execute(version string) {
 					}
 
 					return infoCommand(conf, version)
+				},
+			},
+			{
+				// Hatchbox: print .asdf-vars for the current directory as shell.
+				Name: "vars",
+				Action: func(_ context.Context, _ *cli.Command) error {
+					return varsCommand(logger)
 				},
 			},
 			{
@@ -623,13 +631,17 @@ func execCommand(logger *log.Logger, command string, args []string) error {
 		}
 	}
 
+	// Hatchbox: load .asdf-vars before the hook, like the bash fork's eval.
+	varFiles := vars.Load(conf.DataDir)
+	vars.Setenv(varFiles)
+
 	err = hook.RunWithOutput(conf, fmt.Sprintf("pre_%s_%s", plugin.Name, filepath.Base(executable)), args, os.Stdout, os.Stderr)
 	if err != nil {
 		cli.OsExiter(1)
 		return err
 	}
 
-	finalEnv := execute.MergeWithCurrentEnv(env)
+	finalEnv := execute.MapToSlice(vars.Apply(execute.MergeEnv(execute.CurrentEnv(), env), varFiles))
 	return exec.Exec(executable, args, finalEnv)
 }
 
@@ -1633,4 +1645,16 @@ func unsetAsdfReservedEnvVars() error {
 		}
 	}
 	return nil
+}
+
+// varsCommand prints the .asdf-vars for the current directory as a script to
+// eval, like `asdf vars` in the bash fork.
+func varsCommand(logger *log.Logger) error {
+	conf, err := config.LoadConfig()
+	if err != nil {
+		logger.Printf("error loading config: %s", err)
+		return err
+	}
+
+	return vars.WriteScript(os.Stdout, vars.Load(conf.DataDir))
 }

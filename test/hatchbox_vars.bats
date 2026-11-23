@@ -1,0 +1,100 @@
+#!/usr/bin/env bats
+# shellcheck disable=SC2016,SC2164
+#
+# Hatchbox fork: shims load .asdf-vars, and `asdf vars` prints them as shell.
+
+load test_helpers
+
+setup() {
+  setup_asdf_dir
+  install_dummy_plugin
+
+  PROJECT_DIR="$HOME/app/current"
+  mkdir -p "$PROJECT_DIR"
+  cd "$PROJECT_DIR"
+
+  echo "dummy 1.0" >"$PROJECT_DIR/.tool-versions"
+  run asdf install
+
+  cat >"$ASDF_DIR/installs/dummy/1.0/bin/showvar" <<'SCRIPT'
+#!/usr/bin/env bash
+for name in "$@"; do printf '%s=%s\n' "$name" "${!name}"; done
+SCRIPT
+  chmod +x "$ASDF_DIR/installs/dummy/1.0/bin/showvar"
+  asdf reshim dummy 1.0
+}
+
+teardown() {
+  clean_asdf_dir
+}
+
+@test "shim loads .asdf-vars from the data dir and every parent directory" {
+  printf 'GLOBAL=data dir\nA=global\n' >"$ASDF_DATA_DIR/vars"
+  printf 'HOME_VAR=home\nA=home\n' >"$HOME/.asdf-vars"
+  printf 'APP=app\nA=app\n' >"$HOME/app/.asdf-vars"
+  printf 'RELEASE=current\n' >"$PROJECT_DIR/.asdf-vars"
+
+  run showvar GLOBAL HOME_VAR APP RELEASE A
+  [ "$status" -eq 0 ]
+  [ "$output" = "GLOBAL=data dir
+HOME_VAR=home
+APP=app
+RELEASE=current
+A=app" ]
+}
+
+@test "shim keeps values literal and supports multi-line values" {
+  printf 'KEY=-----BEGIN-----\nabc\n-----END-----\nQUOTED=it'"'"'s $HOME `id`\n' >"$PROJECT_DIR/.asdf-vars"
+
+  run showvar KEY QUOTED
+  [ "$status" -eq 0 ]
+  [ "$output" = 'KEY=-----BEGIN-----
+abc
+-----END-----
+QUOTED=it'"'"'s $HOME `id`' ]
+}
+
+@test "shim only sets conditional vars that are unset or empty" {
+  printf 'PRESET?=file\nEMPTY?=file\nUNSET?=file\n' >"$PROJECT_DIR/.asdf-vars"
+
+  PRESET=env EMPTY= run showvar PRESET EMPTY UNSET
+  [ "$status" -eq 0 ]
+  [ "$output" = "PRESET=env
+EMPTY=file
+UNSET=file" ]
+}
+
+@test "vars override the caller's environment" {
+  printf 'FOO=file\n' >"$PROJECT_DIR/.asdf-vars"
+
+  FOO=env run showvar FOO
+  [ "$output" = "FOO=file" ]
+}
+
+@test "pre-exec hooks see the vars" {
+  printf 'FOO=file\n' >"$PROJECT_DIR/.asdf-vars"
+  echo 'pre_dummy_showvar = echo "hook FOO=$FOO"' >"$HOME/.asdfrc"
+
+  run showvar FOO
+  [ "$output" = "hook FOO=file
+FOO=file" ]
+}
+
+@test "asdf vars prints an eval-able script" {
+  printf 'A=it'"'"'s\nB?=x\n' >"$PROJECT_DIR/.asdf-vars"
+
+  run asdf vars
+  [ "$status" -eq 0 ]
+  [ "$output" = "# $PROJECT_DIR/.asdf-vars
+export A='it'\\''s'
+[ -n \"\$B\" ] || export B='x'" ]
+
+  run bash -c 'eval "$(asdf vars)"; echo "$A $B"'
+  [ "$output" = "it's x" ]
+}
+
+@test "asdf vars prints nothing without vars files" {
+  run asdf vars
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
