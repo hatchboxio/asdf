@@ -10,3 +10,4 @@ dist/
 
 # ignore build binary
 /asdf
+tmp/

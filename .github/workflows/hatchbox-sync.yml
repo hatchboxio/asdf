@@ -1,0 +1,88 @@
+name: Hatchbox sync
+
+# Rebases the hatchbox branch onto each new upstream asdf release, runs the
+# tests, pushes and publishes a release. A rebase conflict or test failure
+# opens an issue and leaves the branch alone.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency: hatchbox-sync
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      updated: ${{ steps.push.outputs.updated }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: hatchbox
+          fetch-depth: 0
+          # Upstream releases usually change .github/workflows, which
+          # GITHUB_TOKEN isn't allowed to push. Only the push uses this token;
+          # releases use GITHUB_TOKEN so upstream's release-build.yml doesn't run.
+          token: ${{ secrets.HATCHBOX_SYNC_TOKEN }}
+      - name: Rebase onto the latest upstream release
+        id: rebase
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags https://github.com/asdf-vm/asdf.git '+refs/tags/v*:refs/tags/v*'
+
+          latest=$(gh api repos/asdf-vm/asdf/releases/latest --jq .tag_name)
+          base=$(git describe --tags --abbrev=0 --exclude '*-hatchbox*' HEAD)
+          echo "hatchbox is on $base, upstream's latest release is $latest"
+          if [ "$(printf '%s\n' "$base" "$latest" | sort -V | tail -n 1)" = "$base" ]; then
+            exit 0
+          fi
+
+          if ! git rebase --onto "$latest" "$base" hatchbox; then
+            git rebase --abort
+            echo "failure=Rebasing the hatchbox branch onto $latest conflicts. Rebase by hand with \`git rebase --onto $latest $base hatchbox\`, run scripts/hatchbox/test.bash, force-push, then run the Hatchbox release workflow." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        if: steps.rebase.outputs.latest
+        with:
+          go-version-file: go.mod
+      - name: Test
+        id: test
+        if: steps.rebase.outputs.latest
+        env:
+          LATEST: ${{ steps.rebase.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! scripts/hatchbox/test.bash; then
+            echo "failure=Tests fail after rebasing the hatchbox branch onto $LATEST: $RUN_URL" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+      - name: Push
+        id: push
+        if: steps.rebase.outputs.latest
+        run: |
+          git push --force-with-lease origin hatchbox
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+      - name: Open an issue
+        if: failure()
+        env:
+          MESSAGE: ${{ steps.rebase.outputs.failure || steps.test.outputs.failure || 'The sync workflow failed.' }}
+        run: |
+          title="Sync with upstream asdf failed"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')" ]; then
+            gh issue create --title "$title" --body "$MESSAGE"
+          fi
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    uses: ./.github/workflows/hatchbox-release.yml

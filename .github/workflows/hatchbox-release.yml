@@ -1,0 +1,65 @@
+name: Hatchbox release
+
+# Tags the hatchbox branch as <upstream tag>-hatchbox.N and publishes Linux and
+# macOS binaries. Hatchbox pins a release, so publishing one changes nothing on
+# customer servers until Hatchbox bumps its pin.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    uses: ./.github/workflows/hatchbox-test.yml
+    with:
+      ref: hatchbox
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: hatchbox
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Pick tag
+        id: tag
+        run: |
+          git fetch --no-tags https://github.com/asdf-vm/asdf.git '+refs/tags/v*:refs/tags/v*'
+          if released=$(git describe --tags --exact-match --match '*-hatchbox.*' HEAD 2>/dev/null); then
+            echo "HEAD is already released as $released"
+            exit 0
+          fi
+          echo "tag=$(scripts/hatchbox/next-tag.bash)" >> "$GITHUB_OUTPUT"
+      - name: Build
+        if: steps.tag.outputs.tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -X main.version=${TAG#v}" -o dist/asdf ./cmd/asdf
+            tar -C dist -czf "dist/asdf-$TAG-$os-$arch.tar.gz" asdf
+            rm dist/asdf
+          done
+          sha256sum dist/*.tar.gz | sed 's|dist/||' > dist/checksums.txt
+          cat dist/checksums.txt
+      - name: Publish
+        if: steps.tag.outputs.tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+          base=${TAG%-hatchbox.*}
+          gh release create "$TAG" dist/* --title "$TAG" \
+            --notes "asdf [$base](https://github.com/asdf-vm/asdf/releases/tag/$base) with Hatchbox's .asdf-vars support. See HATCHBOX.md."
