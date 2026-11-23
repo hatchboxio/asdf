@@ -113,3 +113,9 @@ export A='it'\\''s'
   grep -q "^command -v asdf >/dev/null 2>&1 || PATH=\"\$PATH\":'$ASDF_BIN'$" "$ASDF_DATA_DIR/shims/showvar"
   tail -n 1 "$ASDF_DATA_DIR/shims/showvar" | grep -q '^exec asdf exec "showvar" "\$@"$'
 }
+
+@test "asdf update --head succeeds, so older Hatchbox deploys keep working" {
+  run asdf update --head
+  [ "$status" -eq 0 ]
+  [ "$output" = "asdf is installed and updated by Hatchbox." ]
+}
