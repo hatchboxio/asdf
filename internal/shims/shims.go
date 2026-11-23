@@ -463,6 +463,8 @@ func encode(shimName string, toolVersions []toolversions.ToolVersions) string {
 		}
 	}
 
+	content += pathFallback() // Hatchbox
+
 	// Add call asdf exec to actually run real command
 	content += fmt.Sprintf("exec asdf exec \"%s\" \"$@\"", shimName)
 
