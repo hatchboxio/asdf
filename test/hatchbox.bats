@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016,SC2164
 #
-# Hatchbox fork: shims load .asdf-vars, and `asdf vars` prints them as shell.
+# Hatchbox fork: shims load .asdf-vars, `asdf vars` prints them as shell, and
+# shims find asdf without it on PATH.
 
 load test_helpers
 
@@ -97,4 +98,18 @@ export A='it'\\''s'
   run asdf vars
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "shim finds asdf when it isn't on PATH" {
+  printf 'FOO=file\n' >"$PROJECT_DIR/.asdf-vars"
+
+  run env -i HOME="$HOME" ASDF_DATA_DIR="$ASDF_DATA_DIR" PATH=/usr/bin:/bin \
+    "$ASDF_DATA_DIR/shims/showvar" FOO
+  [ "$status" -eq 0 ]
+  [ "$output" = "FOO=file" ]
+}
+
+@test "shim still prefers asdf from PATH" {
+  grep -q "^command -v asdf >/dev/null 2>&1 || PATH=\"\$PATH\":'$ASDF_BIN'$" "$ASDF_DATA_DIR/shims/showvar"
+  tail -n 1 "$ASDF_DATA_DIR/shims/showvar" | grep -q '^exec asdf exec "showvar" "\$@"$'
 }
