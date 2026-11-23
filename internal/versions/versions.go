@@ -18,6 +18,7 @@ import (
 	"github.com/asdf-vm/asdf/internal/hook"
 	"github.com/asdf-vm/asdf/internal/installs"
 	"github.com/asdf-vm/asdf/internal/plugins"
+	"github.com/asdf-vm/asdf/internal/precompiled"
 	"github.com/asdf-vm/asdf/internal/resolve"
 	"github.com/asdf-vm/asdf/internal/shims"
 	"github.com/asdf-vm/asdf/internal/toolversions"
@@ -231,7 +232,10 @@ func InstallOneVersion(conf config.Config, plugin plugins.Plugin, versionStr str
 		return fmt.Errorf("failed to run pre-download hook: %w", err)
 	}
 
-	err = plugin.RunCallback("download", []string{}, env, stdOut, stdErr)
+	// Hatchbox: try a precompiled Ruby before the plugin compiles one.
+	precompiledRuby := precompiled.Install(plugin.Name, version, installDir, downloadDir, stdErr)
+
+	err = precompiled.RunCallback(precompiledRuby, plugin, "download", []string{}, env, stdOut, stdErr)
 	if _, ok := err.(plugins.NoCallbackError); err != nil && !ok {
 		return fmt.Errorf("failed to run download callback: %w", err)
 	}
@@ -241,7 +245,7 @@ func InstallOneVersion(conf config.Config, plugin plugins.Plugin, versionStr str
 		return fmt.Errorf("failed to run pre-install hook: %w", err)
 	}
 
-	err = plugin.RunCallback("install", []string{}, env, stdOut, stdErr)
+	err = precompiled.RunCallback(precompiledRuby, plugin, "install", []string{}, env, stdOut, stdErr)
 	if err != nil {
 		if rmErr := os.RemoveAll(installDir); rmErr != nil {
 			fmt.Fprintf(stdErr, "failed to clean up '%s' due to %s\n", installDir, rmErr)
