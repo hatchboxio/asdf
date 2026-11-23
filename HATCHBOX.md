@@ -1,6 +1,6 @@
 # Hatchbox fork of asdf
 
-This is [asdf](https://github.com/asdf-vm/asdf) (the Go version) with two
+This is [asdf](https://github.com/asdf-vm/asdf) (the Go version) with the
 additions Hatchbox servers rely on. The `hatchbox` branch is always an upstream
 release tag plus a few commits on top, and releases are tagged
 `<upstream tag>-hatchbox.N` (for example `v0.20.2-hatchbox.1`).
@@ -53,6 +53,25 @@ Precompiled installs skip the ruby plugin entirely, including its
 Code: `internal/precompiled`, hooked into `InstallOneVersion` in
 `internal/versions/versions.go`.
 
+### Shims without asdf on PATH
+
+Upstream shims run `exec asdf exec ...`, which fails from crontabs and scripts
+that call a shim by its full path with a bare PATH. Each shim gets one more
+line that appends the directory of the asdf binary that wrote it to PATH when
+`asdf` isn't already on it.
+
+Code: `internal/shims/hatchbox.go`, one line in `encode` in
+`internal/shims/shims.go`.
+
+### `asdf update`
+
+Upstream removed `asdf update` and exits 1. Here it prints a message and
+exits 0, so older Hatchbox code that runs `asdf update --head` on every deploy
+keeps working on servers that already switched to this asdf. That keeps
+rolling back the Hatchbox change that installs it an option.
+
+Code: the `update` command in `internal/cli/cli.go`.
+
 ## Testing
 
 ```sh
@@ -60,7 +79,7 @@ scripts/hatchbox/test.bash
 ```
 
 Runs `go vet`, the Go tests and upstream's bats integration tests plus
-`test/hatchbox_vars.bats`. It installs bats into `tmp/` if it isn't on PATH.
+`test/hatchbox.bats`. It installs bats into `tmp/` if it isn't on PATH.
 
 ## Keeping up with upstream
 

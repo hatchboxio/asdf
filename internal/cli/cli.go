@@ -339,9 +339,12 @@ func Execute(version string) {
 			},
 			{
 				Name: "update",
+				// Hatchbox: succeed, so Hatchbox code that still runs
+				// `asdf update --head` can deploy to servers on this asdf.
+				SkipFlagParsing: true,
 				Action: func(_ context.Context, _ *cli.Command) error {
-					fmt.Println(updateCommandRemovedText)
-					return errors.New("command removed")
+					fmt.Println("asdf is installed and updated by Hatchbox.")
+					return nil
 				},
 			},
 			{
