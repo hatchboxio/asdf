@@ -1,0 +1,96 @@
+# Hatchbox fork of asdf
+
+This is [asdf](https://github.com/asdf-vm/asdf) (the Go version) with two
+additions Hatchbox servers rely on. The `hatchbox` branch is always an upstream
+release tag plus a few commits on top, and releases are tagged
+`<upstream tag>-hatchbox.N` (for example `v0.20.2-hatchbox.1`).
+
+## Additions
+
+### `.asdf-vars`
+
+Every shim (`asdf exec`) loads environment variables from
+`$ASDF_DATA_DIR/vars` and then each `.asdf-vars` from the outermost parent
+directory down to the working directory, so inner files win. `asdf vars` prints
+the same variables as a script for `eval "$(asdf vars)"`.
+
+```
+SECRET_KEY_BASE=abc123      sets the variable
+RAILS_ENV?=production       only sets it when it's unset or empty
+PRIVATE_KEY=-----BEGIN-----
+MIIE...                     lines that don't start a variable continue the value above
+-----END-----
+```
+
+Values are literal: no quoting, no `$` expansion. Lines are trimmed of
+surrounding spaces and tabs, and lines before the first variable are ignored.
+This ports `asdf vars` from the bash fork
+([excid3/asdf](https://github.com/excid3/asdf)). `TestMatchesBashFork` runs
+that fork's script (vendored in `internal/vars/testdata`) on the same files and
+checks the output is identical.
+
+Code: `internal/vars`, hooked into `execCommand` and the `vars` command in
+`internal/cli/cli.go`.
+
+### Precompiled Rubies
+
+`asdf install ruby <version>` downloads a prebuilt release from
+[hatchboxio/precompiled-ruby](https://github.com/hatchboxio/precompiled-ruby)
+on Linux x86_64 and arm64, before the ruby plugin compiles from source. It falls
+back to compiling when there's no release, the download fails, or the build
+doesn't run on the machine. 1.8.7, 1.9.3 and 2.0.0 map to their final patch
+level releases.
+
+| Variable | Effect |
+| --- | --- |
+| `ASDF_RUBY_PRECOMPILED=false` | Always compile |
+| `RUBY_CONFIGURE_OPTS` set | Always compile (custom build options) |
+| `ASDF_RUBY_PRECOMPILED_URL` | Download releases from somewhere else |
+
+Precompiled installs skip the ruby plugin entirely, including its
+`.default-gems` support.
+
+Code: `internal/precompiled`, hooked into `InstallOneVersion` in
+`internal/versions/versions.go`.
+
+## Testing
+
+```sh
+scripts/hatchbox/test.bash
+```
+
+Runs `go vet`, the Go tests and upstream's bats integration tests plus
+`test/hatchbox_vars.bats`. It installs bats into `tmp/` if it isn't on PATH.
+
+## Keeping up with upstream
+
+The **Hatchbox sync** workflow runs daily. When upstream publishes a new
+release, it rebases the `hatchbox` branch onto the new tag, runs the tests,
+force-pushes and runs **Hatchbox release**, which tags the branch and publishes
+`asdf-<tag>-<os>-<arch>.tar.gz` for Linux and macOS plus `checksums.txt`.
+A conflict or test failure opens an issue and leaves the branch alone.
+
+Repository setup the workflows need:
+
+- `hatchbox` is the default branch (scheduled workflows only run there)
+- Actions and Issues are enabled (forks start with both off)
+- A `HATCHBOX_SYNC_TOKEN` secret: a fine-grained token for this repository
+  with Contents and Workflows write access. Upstream releases usually edit
+  `.github/workflows`, and `GITHUB_TOKEN` can't push those changes.
+- Upstream's own workflows (`release.yml`, `release-build.yml`,
+  `documentation.yml`, `semantic-pr.yml`) disabled with `gh workflow disable`
+
+To rebase by hand:
+
+```sh
+git fetch --no-tags https://github.com/asdf-vm/asdf.git '+refs/tags/v*:refs/tags/v*'
+git rebase --onto <new tag> "$(git describe --tags --abbrev=0 --exclude '*-hatchbox*')" hatchbox
+scripts/hatchbox/test.bash
+git push --force-with-lease origin hatchbox
+gh workflow run "Hatchbox release"
+```
+
+The patch stays small on purpose: new code lives in its own packages and
+files, and upstream files only gain a few lines, so rebases rarely conflict.
+Publishing a release doesn't touch any server, because Hatchbox pins the
+version it installs.
