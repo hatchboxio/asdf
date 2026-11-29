@@ -108,9 +108,13 @@ func Execute(version string) {
 						Name:  "no-header",
 						Usage: "Whether or not to print a header line",
 					},
+					&cli.BoolFlag{Name: "json", Usage: "Print versions as JSON (Hatchbox)"},
 				},
 				Action: func(_ context.Context, cmd *cli.Command) error {
 					tool := cmd.Args().Get(0)
+					if cmd.Bool("json") {
+						return currentJSONCommand(logger, tool)
+					}
 
 					noHeader := cmd.Bool("no-header")
 					return currentCommand(logger, tool, noHeader)

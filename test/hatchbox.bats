@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016,SC2164
 #
-# Hatchbox fork: shims load .asdf-vars, `asdf vars` prints them as shell, and
-# shims find asdf without it on PATH.
+# Hatchbox fork: shims load .asdf-vars and find asdf without it on PATH, `asdf
+# vars` prints the vars as shell, and `asdf current --json` prints versions.
 
 load test_helpers
 
@@ -118,4 +118,20 @@ export A='it'\\''s'
   run asdf update --head
   [ "$status" -eq 0 ]
   [ "$output" = "asdf is installed and updated by Hatchbox." ]
+}
+
+@test "asdf current --json prints set versions keyed by plugin" {
+  install_mock_plugin "unset"
+
+  run asdf current --json
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"dummy":{"versions":["1.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":true}}' ]
+}
+
+@test "asdf current --json marks versions that aren't installed" {
+  echo "dummy 2.0" >"$PROJECT_DIR/.tool-versions"
+
+  run asdf current --json dummy
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"dummy":{"versions":["2.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":false}}' ]
 }

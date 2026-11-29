@@ -72,6 +72,20 @@ rolling back the Hatchbox change that installs it an option.
 
 Code: the `update` command in `internal/cli/cli.go`.
 
+### `asdf current --json`
+
+Prints each installed plugin that has a version set in the current directory,
+keyed by plugin name, for Hatchbox to record without parsing the table.
+Plugins with no version set are left out, and `asdf current --json ruby` prints
+only that plugin.
+
+```json
+{"nodejs":{"versions":["22.12.0"],"source":"/home/deploy/app/current/.tool-versions","installed":true},"ruby":{"versions":["3.4.7"],"source":"/home/deploy/app/current/.ruby-version","installed":true}}
+```
+
+Code: `internal/cli/hatchbox_current.go`, a flag on the `current` command in
+`internal/cli/cli.go`.
+
 ## Testing
 
 ```sh

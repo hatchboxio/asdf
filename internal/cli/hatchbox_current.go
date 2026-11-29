@@ -1,0 +1,60 @@
+package cli
+
+import (
+	"encoding/json"
+	"log"
+	"os"
+
+	"github.com/asdf-vm/asdf/internal/config"
+	"github.com/asdf-vm/asdf/internal/plugins"
+)
+
+// Hatchbox fork: `asdf current --json` prints each installed plugin that has a
+// version set in the current directory, keyed by plugin name:
+//
+//	{"ruby":{"versions":["3.4.7"],"source":"/app/.ruby-version","installed":true}}
+//
+// Plugins with no version set are left out. Given a tool, only that plugin is
+// printed.
+type currentJSONTool struct {
+	Versions  []string `json:"versions"`
+	Source    string   `json:"source"`
+	Installed bool     `json:"installed"`
+}
+
+func currentJSONCommand(logger *log.Logger, tool string) error {
+	conf, err := config.LoadConfig()
+	if err != nil {
+		logger.Printf("error loading config: %s", err)
+		return err
+	}
+
+	currentDir, err := os.Getwd()
+	if err != nil {
+		logger.Printf("unable to get current directory: %s", err)
+		return err
+	}
+
+	allPlugins, err := plugins.List(conf, false, false)
+	if err != nil {
+		return err
+	}
+
+	tools := map[string]currentJSONTool{}
+	for _, plugin := range allPlugins {
+		if tool != "" && plugin.Name != tool {
+			continue
+		}
+
+		toolversion, found, installed := getVersionInfo(conf, plugin, currentDir)
+		if found {
+			tools[plugin.Name] = currentJSONTool{
+				Versions:  toolversion.Versions,
+				Source:    formatSource(toolversion, found),
+				Installed: installed,
+			}
+		}
+	}
+
+	return json.NewEncoder(os.Stdout).Encode(tools)
+}
