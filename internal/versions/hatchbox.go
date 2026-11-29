@@ -113,7 +113,8 @@ func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version st
 // InstalledMatch returns the newest installed release a partial version
 // matches, for `asdf current --json` to report what `asdf install` resolved
 // it to. A version that's installed as written, or matches nothing installed,
-// is returned as it is.
+// is returned as it is. It only runs the plugin's list-all to order several
+// installed matches, since installs are listed in directory order.
 func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
 	if resolved, _ := resolveNodeLTS(conf, plugin, version); resolved != "" {
 		if installs.IsInstalled(conf, plugin, toolversions.Parse(resolved)) {
@@ -124,6 +125,17 @@ func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, s
 
 	if !isPartialCandidate(conf, plugin, version) {
 		return version
+	}
+
+	installed, err := installs.Installed(conf, plugin)
+	if err != nil {
+		return version
+	}
+	switch matches := matchingVersions(installed, version); len(matches) {
+	case 0:
+		return version
+	case 1:
+		return matches[0]
 	}
 
 	allVersions, err := AllVersions(plugin, stdErr)

@@ -170,6 +170,10 @@ export A='it'\\''s'
 
   run --separate-stderr asdf current --json
   [ "$output" = '{"dummy":{"versions":["1.1.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":true}}' ]
+
+  echo "dummy 1.1" >"$PROJECT_DIR/.tool-versions"
+  run --separate-stderr asdf current --json
+  [ "$output" = '{"dummy":{"versions":["1.1.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":true}}' ]
 }
 
 @test "asdf install keeps an installed version that looks partial" {
