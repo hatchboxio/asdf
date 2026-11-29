@@ -33,7 +33,7 @@ func findVersionsInMiseFile(directory, pluginName string) (versions ToolVersions
 	}
 
 	for name, value := range tools {
-		if PluginName(name) != pluginName {
+		if asdfPluginName(name) != pluginName {
 			continue
 		}
 		parsed, err := miseVersions(value)
@@ -56,14 +56,14 @@ func MiseToolNames(directory string) (names []string, found bool, err error) {
 
 	for name := range tools {
 		if !strings.Contains(name, ":") {
-			names = append(names, PluginName(name))
+			names = append(names, asdfPluginName(name))
 		}
 	}
 	return names, true, nil
 }
 
-// PluginName returns the asdf plugin name for a mise tool name
-func PluginName(miseName string) string {
+// asdfPluginName returns the asdf plugin name for a mise tool name
+func asdfPluginName(miseName string) string {
 	if name, ok := misePluginNames[miseName]; ok {
 		return name
 	}

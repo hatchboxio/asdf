@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -83,7 +84,7 @@ func toolNames(conf config.Config, dir string) (toolVersionsNames, miseNames []s
 // installed, released as written, or otherwise don't start with a digit
 // (system, ref:...) are used as they are.
 func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) (string, error) {
-	if resolved, ok, err := resolveNodeLTS(conf, plugin, version); ok || err != nil {
+	if resolved, err := resolveNodeLTS(conf, plugin, version); resolved != "" || err != nil {
 		if err == nil {
 			fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
 		}
@@ -114,7 +115,7 @@ func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version st
 // it to. A version that's installed as written, or matches nothing installed,
 // is returned as it is.
 func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
-	if resolved, ok, _ := resolveNodeLTS(conf, plugin, version); ok {
+	if resolved, _ := resolveNodeLTS(conf, plugin, version); resolved != "" {
 		if installs.IsInstalled(conf, plugin, toolversions.Parse(resolved)) {
 			return resolved
 		}
@@ -143,26 +144,27 @@ func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, s
 // newest release nodejs.org marks with that LTS line, so it's installed as an
 // exact release rather than into a folder named "lts" that never moves on.
 // asdf-nodejs's own resolve command only knows the codenames it lists by
-// hand. NODEJS_ORG_MIRROR is honored like asdf-nodejs does.
-func resolveNodeLTS(conf config.Config, plugin plugins.Plugin, version string) (resolved string, ok bool, err error) {
+// hand. NODEJS_ORG_MIRROR is honored like asdf-nodejs does. It returns ""
+// for a version that isn't an LTS alias.
+func resolveNodeLTS(conf config.Config, plugin plugins.Plugin, version string) (string, error) {
 	if plugin.Name != "nodejs" || !resolvingPartialVersions(conf) {
-		return "", false, nil
+		return "", nil
 	}
 
 	codename, isLTS := ltsCodename(version)
 	if !isLTS {
-		return "", false, nil
+		return "", nil
 	}
 
 	mirror := os.Getenv("NODEJS_ORG_MIRROR")
 	if mirror == "" {
 		mirror = "https://nodejs.org/dist"
 	}
-	resolved, err = newestNodeLTS(strings.TrimSuffix(mirror, "/")+"/index.json", codename)
+	resolved, err := newestNodeLTS(strings.TrimSuffix(mirror, "/")+"/index.json", codename)
 	if err != nil {
-		return "", false, fmt.Errorf("unable to resolve nodejs %s: %w", version, err)
+		return "", fmt.Errorf("unable to resolve nodejs %s: %w", version, err)
 	}
-	return resolved, true, nil
+	return resolved, nil
 }
 
 // ltsCodename returns the LTS line an "lts", "lts/*", "lts/jod" or "lts-jod"
@@ -225,7 +227,7 @@ func isPartialCandidate(conf config.Config, plugin plugins.Plugin, version strin
 	}
 
 	parsed := toolversions.Parse(version)
-	numeric := version != "" && version[0] >= '0' && version[0] <= '9'
+	numeric := regexp.MustCompile(numericStartFilterRegex).MatchString(version)
 	return parsed.Type == "version" && (numeric || version == "latest") && !installs.IsInstalled(conf, plugin, parsed)
 }
 
@@ -234,9 +236,12 @@ func isPartialCandidate(conf config.Config, plugin plugins.Plugin, version strin
 // matches "3.1.7" but not "3.10.0", and "2.0.0" matches "2.0.0-p648". "latest"
 // matches every stable release that starts with a digit.
 func matchingVersions(allVersions []string, version string) (matches []string) {
-	for _, candidate := range filterByRegex(allVersions, latestFilterRegex, false) {
-		if version == "latest" && candidate[0] >= '0' && candidate[0] <= '9' ||
-			strings.HasPrefix(candidate, version+".") || strings.HasPrefix(candidate, version+"-") {
+	stable := filterByRegex(allVersions, latestFilterRegex, false)
+	if version == "latest" {
+		return filterByRegex(stable, numericStartFilterRegex, true)
+	}
+	for _, candidate := range stable {
+		if strings.HasPrefix(candidate, version+".") || strings.HasPrefix(candidate, version+"-") {
 			matches = append(matches, candidate)
 		}
 	}

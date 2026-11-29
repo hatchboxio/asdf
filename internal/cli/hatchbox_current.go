@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/asdf-vm/asdf/internal/config"
 	"github.com/asdf-vm/asdf/internal/installs"
 	"github.com/asdf-vm/asdf/internal/plugins"
+	"github.com/asdf-vm/asdf/internal/resolve"
 	"github.com/asdf-vm/asdf/internal/toolversions"
 	"github.com/asdf-vm/asdf/internal/versions"
 )
@@ -50,7 +52,7 @@ func currentJSONCommand(logger *log.Logger, tool string) error {
 			continue
 		}
 
-		toolversion, found, _ := getVersionInfo(conf, plugin, currentDir)
+		toolversion, found, _ := resolve.Version(conf, plugin, currentDir)
 		if !found {
 			continue
 		}
@@ -61,7 +63,7 @@ func currentJSONCommand(logger *log.Logger, tool string) error {
 		}
 		tools[plugin.Name] = currentJSONTool{
 			Versions:  resolved,
-			Source:    formatSource(toolversion, found),
+			Source:    filepath.Join(toolversion.Directory, toolversion.Source),
 			Installed: installs.IsInstalled(conf, plugin, toolversions.Parse(resolved[0])),
 		}
 	}
