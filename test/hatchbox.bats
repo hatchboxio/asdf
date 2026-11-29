@@ -2,7 +2,8 @@
 # shellcheck disable=SC2016,SC2164
 #
 # Hatchbox fork: shims load .asdf-vars and find asdf without it on PATH, `asdf
-# vars` prints the vars as shell, and `asdf current --json` prints versions.
+# vars` prints the vars as shell, `asdf current --json` prints versions, and
+# `asdf install` adds missing plugins.
 
 load test_helpers
 
@@ -134,4 +135,25 @@ export A='it'\\''s'
   run asdf current --json dummy
   [ "$status" -eq 0 ]
   [ "$output" = '{"dummy":{"versions":["2.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":false}}' ]
+}
+
+@test "asdf install adds missing plugins from the plugin index" {
+  setup_repo
+  install_mock_plugin_repo "extra"
+  echo "repository = ${BASE_DIR}/repo-extra" >"$ASDF_DIR/plugin-index/plugins/extra"
+  printf 'dummy 1.0\nextra 1.0\n' >"$PROJECT_DIR/.tool-versions"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"added plugin extra"* ]]
+  [ -f "$ASDF_DIR/installs/extra/1.0/version" ]
+}
+
+@test "asdf install fails when a plugin isn't in the plugin index" {
+  setup_repo
+  echo "missing 1.0" >"$PROJECT_DIR/.tool-versions"
+
+  run asdf install
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unable to add plugin missing"* ]]
 }

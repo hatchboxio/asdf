@@ -86,6 +86,17 @@ only that plugin.
 Code: `internal/cli/hatchbox_current.go`, a flag on the `current` command in
 `internal/cli/cli.go`.
 
+### `asdf install` adds missing plugins
+
+`asdf install` with no arguments first adds the plugin for each tool named in a
+`.tool-versions` file it reads (the current directory, its parents and the home
+directory) from the plugin index, as `asdf plugin add <name>` would. A tool the
+index doesn't know fails the install with `unable to add plugin <name>`.
+Plugins that are already installed aren't updated.
+
+Code: `internal/versions/hatchbox.go`, one line in `InstallAll` in
+`internal/versions/versions.go`.
+
 ## Testing
 
 ```sh
