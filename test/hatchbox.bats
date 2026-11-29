@@ -2,8 +2,9 @@
 # shellcheck disable=SC2016,SC2164
 #
 # Hatchbox fork: shims load .asdf-vars and find asdf without it on PATH, `asdf
-# vars` prints the vars as shell, `asdf current --json` prints versions, and
-# `asdf install` adds missing plugins and resolves partial versions.
+# vars` prints the vars as shell, `asdf current --json` prints versions,
+# `asdf install` adds missing plugins and resolves partial versions, and
+# versions can come from mise.toml.
 
 load test_helpers
 
@@ -188,4 +189,72 @@ export A='it'\\''s'
   run asdf install
   [ "$status" -eq 0 ]
   [ -f "$ASDF_DIR/installs/dummy/1/version" ]
+}
+
+@test "mise.toml sets versions" {
+  rm "$PROJECT_DIR/.tool-versions"
+  printf '[tools]\ndummy = "1.1.0"\n' >"$PROJECT_DIR/mise.toml"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [ -f "$ASDF_DIR/installs/dummy/1.1.0/version" ]
+
+  run --separate-stderr asdf current --json
+  [ "$output" = '{"dummy":{"versions":["1.1.0"],"source":"'"$PROJECT_DIR"'/mise.toml","installed":true}}' ]
+
+  run dummy
+  [ "$output" = "This is Dummy 1.1.0!" ]
+}
+
+@test ".tool-versions wins over mise.toml, so running apps keep their versions" {
+  printf '[tools]\ndummy = "1.1.0"\n' >"$PROJECT_DIR/mise.toml"
+
+  run dummy
+  [ "$output" = "This is Dummy 1.0!" ]
+}
+
+@test "an exact version pinned in .tool-versions wins over a partial one in mise.toml" {
+  echo "resolve_partial_versions = yes" >"$HOME/.asdfrc"
+  rm "$PROJECT_DIR/.tool-versions"
+  printf '[tools]\ndummy = "1"\n' >"$PROJECT_DIR/mise.toml"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"resolved dummy 1 to 1.1.0"* ]]
+
+  run --separate-stderr asdf current --json
+  [ "$output" = '{"dummy":{"versions":["1.1.0"],"source":"'"$PROJECT_DIR"'/mise.toml","installed":true}}' ]
+
+  echo "dummy 1.1.0" >"$PROJECT_DIR/.tool-versions"
+  run dummy
+  [ "$output" = "This is Dummy 1.1.0!" ]
+}
+
+@test "asdf install adds missing plugins named in mise.toml" {
+  setup_repo
+  install_mock_plugin_repo "extra"
+  echo "repository = ${BASE_DIR}/repo-extra" >"$ASDF_DIR/plugin-index/plugins/extra"
+  printf '[tools]\nextra = { version = "1.0.0" }\n' >"$PROJECT_DIR/mise.toml"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"added plugin extra"* ]]
+  [ -f "$ASDF_DIR/installs/extra/1.0.0/version" ]
+}
+
+@test "an invalid mise.toml fails loudly" {
+  printf '[tools\n' >"$PROJECT_DIR/mise.toml"
+
+  run asdf install
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unable to read $PROJECT_DIR/mise.toml"* ]]
+}
+
+@test "asdf install skips tools only mise.toml names that the plugin index doesn't have" {
+  setup_repo
+  printf '[tools]\nmissing = "1.0"\n' >"$PROJECT_DIR/mise.toml"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipping missing from the mise config"* ]]
 }

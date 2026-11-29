@@ -11,52 +11,73 @@ import (
 	"github.com/asdf-vm/asdf/internal/config"
 	"github.com/asdf-vm/asdf/internal/installs"
 	"github.com/asdf-vm/asdf/internal/plugins"
+	"github.com/asdf-vm/asdf/internal/resolve"
 	"github.com/asdf-vm/asdf/internal/toolversions"
 )
 
 // addMissingPlugins is the Hatchbox fork's `asdf install` step that adds the
-// plugin for each tool named in the nearest .tool-versions file, so an app's
-// tools install without a `plugin add` for each first. Plugins come from the
-// plugin index, like `asdf plugin add <name>`.
+// plugin for each tool named in the nearest .tool-versions or mise config
+// file, so an app's tools install without a `plugin add` for each first.
+// Plugins come from the plugin index, like `asdf plugin add <name>`. A tool
+// only the mise config names, like a dev tool the index doesn't have, is
+// skipped with a warning; one in .tool-versions fails the install.
 func addMissingPlugins(conf config.Config, dir string, stdErr io.Writer) (failures []error) {
-	for _, name := range toolNames(conf, dir) {
+	toolVersionsNames, miseNames, err := toolNames(conf, dir)
+	if err != nil {
+		return []error{err}
+	}
+
+	for _, name := range append(toolVersionsNames, miseNames...) {
 		err := plugins.Add(conf, name, "", "")
 		var existsErr plugins.PluginAlreadyExists
-		if errors.As(err, &existsErr) {
-			continue
-		}
-		if err != nil {
+		switch {
+		case errors.As(err, &existsErr):
+		case err != nil && slices.Contains(toolVersionsNames, name):
 			failures = append(failures, fmt.Errorf("unable to add plugin %s: %w", name, err))
-			continue
+		case err != nil:
+			fmt.Fprintf(stdErr, "skipping %s from the mise config: unable to add plugin: %s\n", name, err)
+		default:
+			fmt.Fprintf(stdErr, "added plugin %s\n", name)
 		}
-		fmt.Fprintf(stdErr, "added plugin %s\n", name)
 	}
 	return failures
 }
 
-// toolNames lists the tools in the first .tool-versions file found in dir or
-// its parents
-func toolNames(conf config.Config, dir string) (names []string) {
+// toolNames lists the tools in .tool-versions, and the other tools in the mise
+// config file, in the first of dir and its parents that has either
+func toolNames(conf config.Config, dir string) (toolVersionsNames, miseNames []string, err error) {
 	for {
-		tools, err := toolversions.GetAllToolsAndVersions(filepath.Join(dir, conf.DefaultToolVersionsFilename))
-		if err == nil {
-			for _, tool := range tools {
-				names = append(names, tool.Name)
-			}
-			return names
+		names, found, err := resolve.MiseToolNames(dir)
+		if err != nil {
+			return nil, nil, err
 		}
+
+		tools, tvErr := toolversions.GetAllToolsAndVersions(filepath.Join(dir, conf.DefaultToolVersionsFilename))
+		for _, tool := range tools {
+			toolVersionsNames = append(toolVersionsNames, tool.Name)
+		}
+		for _, name := range names {
+			if !slices.Contains(toolVersionsNames, name) {
+				miseNames = append(miseNames, name)
+			}
+		}
+		if found || tvErr == nil {
+			return toolVersionsNames, miseNames, nil
+		}
+
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return names
+			return nil, nil, nil
 		}
 		dir = parent
 	}
 }
 
 // resolvePartialVersion is the Hatchbox fork's `asdf install` step that turns
-// a partial version like "24" or "3.4" into the newest stable release it
-// matches, like "24.11.1". Versions that are installed, released as written,
-// or don't start with a digit (system, lts, ref:...) are used as they are.
+// a partial version like "24", "3.4" or "latest" into the newest stable
+// release it matches, like "24.11.1". Versions that are installed, released as
+// written, or don't start with a digit (system, lts, ref:...) are used as they
+// are.
 func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
 	if !isPartialCandidate(conf, plugin, version) {
 		return version
@@ -108,16 +129,18 @@ func isPartialCandidate(conf config.Config, plugin plugins.Plugin, version strin
 	}
 
 	parsed := toolversions.Parse(version)
-	return parsed.Type == "version" && version != "" && version[0] >= '0' && version[0] <= '9' &&
-		!installs.IsInstalled(conf, plugin, parsed)
+	numeric := version != "" && version[0] >= '0' && version[0] <= '9'
+	return parsed.Type == "version" && (numeric || version == "latest") && !installs.IsInstalled(conf, plugin, parsed)
 }
 
 // matchingVersions keeps the stable releases in allVersions (in list-all
 // order, oldest first) that version is a prefix of up to a "." or "-", so "3.1"
-// matches "3.1.7" but not "3.10.0", and "2.0.0" matches "2.0.0-p648".
+// matches "3.1.7" but not "3.10.0", and "2.0.0" matches "2.0.0-p648". "latest"
+// matches every stable release that starts with a digit.
 func matchingVersions(allVersions []string, version string) (matches []string) {
 	for _, candidate := range filterByRegex(allVersions, latestFilterRegex, false) {
-		if strings.HasPrefix(candidate, version+".") || strings.HasPrefix(candidate, version+"-") {
+		if version == "latest" && candidate[0] >= '0' && candidate[0] <= '9' ||
+			strings.HasPrefix(candidate, version+".") || strings.HasPrefix(candidate, version+"-") {
 			matches = append(matches, candidate)
 		}
 	}

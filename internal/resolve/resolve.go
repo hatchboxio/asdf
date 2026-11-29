@@ -78,7 +78,7 @@ func findVersionsInDir(conf config.Config, plugin plugins.Plugin, directory stri
 		}
 	}
 
-	return versions, found, nil
+	return findVersionsInMiseFile(directory, plugin.Name) // Hatchbox fork
 }
 
 // findVersionsInEnv returns the version from the environment if present

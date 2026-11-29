@@ -90,18 +90,44 @@ Code: `internal/cli/hatchbox_current.go`, a flag on the `current` command in
 ### `asdf install` adds missing plugins
 
 `asdf install` with no arguments first adds the plugin for each tool named in
-the nearest `.tool-versions` file (in the current directory or its closest
-parent) from the plugin index, as `asdf plugin add <name>` would. A tool the
+the nearest `.tool-versions` or mise config file (in the current directory or
+its closest parent) from the plugin index, as `asdf plugin add <name>` would. A tool the
 index doesn't know fails the install with `unable to add plugin <name>`.
-Plugins that are already installed aren't updated.
+A tool that only the mise config names, like a dev tool the index doesn't
+have, is skipped with a warning instead. Plugins that are already installed
+aren't updated.
 
 Code: `internal/versions/hatchbox.go`, one line in `InstallAll` in
 `internal/versions/versions.go`.
 
+### `mise.toml`
+
+asdf reads versions from the `[tools]` table of a `mise.toml` (or, failing
+that, `.mise.toml`), so an app that uses mise doesn't need a `.tool-versions`
+too. Unlike mise, it's checked last in each directory, after `.tool-versions`
+and legacy files like `.ruby-version`. A version that resolved before this
+change still resolves the same, and an exact version Hatchbox pins in
+`.tool-versions` wins over a partial one in `mise.toml`.
+
+```toml
+[tools]
+ruby = "3.4.7"
+node = ["22.12.0", "20.18.1"]  # mise's "node" is asdf's "nodejs"
+go = { version = "1.26.3" }    # and "go" is "golang"
+"npm:prettier" = "latest"      # other mise backends are skipped
+```
+
+Everything outside `[tools]` (`[env]`, `[tasks]`, settings) is ignored, and so
+are `mise.local.toml` and config in `.config/mise/`. A file that isn't valid
+TOML, or a tool table without a `version`, fails with an error naming the file.
+
+Code: `internal/resolve/hatchbox.go`, the last check in `findVersionsInDir` in
+`internal/resolve/resolve.go`.
+
 ### Partial versions
 
 With `resolve_partial_versions = yes` in `.asdfrc`, `asdf install` resolves a
-partial version like `nodejs 24` or `ruby 3.4` to the newest stable release in
+partial version like `nodejs 24`, `ruby 3.4` or `latest` to the newest stable release in
 the plugin's `list-all` that it's a prefix of, up to a `.` or `-`. So `3.1`
 matches `3.1.7` but not `3.10.0`, `2.0.0` matches `2.0.0-p648`, and release
 candidates and previews are skipped. It prints `resolved nodejs 24 to 24.11.1`.
