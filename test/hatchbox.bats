@@ -3,7 +3,7 @@
 #
 # Hatchbox fork: shims load .asdf-vars and find asdf without it on PATH, `asdf
 # vars` prints the vars as shell, `asdf current --json` prints versions, and
-# `asdf install` adds missing plugins.
+# `asdf install` adds missing plugins and resolves partial versions.
 
 load test_helpers
 
@@ -156,4 +156,36 @@ export A='it'\\''s'
   run asdf install
   [ "$status" -eq 1 ]
   [[ "$output" == *"unable to add plugin missing"* ]]
+}
+
+@test "asdf install resolves a partial version to the newest release it matches" {
+  echo "resolve_partial_versions = yes" >"$HOME/.asdfrc"
+  echo "dummy 1" >"$PROJECT_DIR/.tool-versions"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"resolved dummy 1 to 1.1.0"* ]]
+  [ -f "$ASDF_DIR/installs/dummy/1.1.0/version" ]
+
+  run --separate-stderr asdf current --json
+  [ "$output" = '{"dummy":{"versions":["1.1.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":true}}' ]
+}
+
+@test "asdf install keeps an installed version that looks partial" {
+  echo "resolve_partial_versions = yes" >"$HOME/.asdfrc"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"resolved"* ]]
+
+  run asdf current --json
+  [ "$output" = '{"dummy":{"versions":["1.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":true}}' ]
+}
+
+@test "asdf install keeps partial versions as written without resolve_partial_versions" {
+  echo "dummy 1" >"$PROJECT_DIR/.tool-versions"
+
+  run asdf install
+  [ "$status" -eq 0 ]
+  [ -f "$ASDF_DIR/installs/dummy/1/version" ]
 }

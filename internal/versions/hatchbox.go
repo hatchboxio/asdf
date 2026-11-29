@@ -4,19 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/asdf-vm/asdf/internal/config"
+	"github.com/asdf-vm/asdf/internal/installs"
 	"github.com/asdf-vm/asdf/internal/plugins"
 	"github.com/asdf-vm/asdf/internal/toolversions"
 )
 
 // addMissingPlugins is the Hatchbox fork's `asdf install` step that adds the
-// plugin for each tool named in a .tool-versions file asdf would read for dir
-// (dir, its parents and the home directory), so an app's tools install
-// without a `plugin add` for each first. Plugins come from the plugin index,
-// like `asdf plugin add <name>`.
+// plugin for each tool named in the nearest .tool-versions file, so an app's
+// tools install without a `plugin add` for each first. Plugins come from the
+// plugin index, like `asdf plugin add <name>`.
 func addMissingPlugins(conf config.Config, dir string, stdErr io.Writer) (failures []error) {
 	for _, name := range toolNames(conf, dir) {
 		err := plugins.Add(conf, name, "", "")
@@ -33,32 +34,92 @@ func addMissingPlugins(conf config.Config, dir string, stdErr io.Writer) (failur
 	return failures
 }
 
+// toolNames lists the tools in the first .tool-versions file found in dir or
+// its parents
 func toolNames(conf config.Config, dir string) (names []string) {
-	dirs := []string{}
 	for {
-		dirs = append(dirs, dir)
+		tools, err := toolversions.GetAllToolsAndVersions(filepath.Join(dir, conf.DefaultToolVersionsFilename))
+		if err == nil {
+			for _, tool := range tools {
+				names = append(names, tool.Name)
+			}
+			return names
+		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			break
+			return names
 		}
 		dir = parent
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, home)
+}
+
+// resolvePartialVersion is the Hatchbox fork's `asdf install` step that turns
+// a partial version like "24" or "3.4" into the newest stable release it
+// matches, like "24.11.1". Versions that are installed, released as written,
+// or don't start with a digit (system, lts, ref:...) are used as they are.
+func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
+	if !isPartialCandidate(conf, plugin, version) {
+		return version
 	}
 
-	seen := map[string]bool{}
-	for _, dir := range dirs {
-		tools, err := toolversions.GetAllToolsAndVersions(filepath.Join(dir, conf.DefaultToolVersionsFilename))
-		if err != nil {
-			continue
-		}
-		for _, tool := range tools {
-			if !seen[tool.Name] {
-				seen[tool.Name] = true
-				names = append(names, tool.Name)
-			}
+	allVersions, err := AllVersions(plugin, stdErr)
+	if err != nil || slices.Contains(allVersions, version) {
+		return version
+	}
+
+	matches := matchingVersions(allVersions, version)
+	if len(matches) == 0 {
+		return version
+	}
+
+	resolved := matches[len(matches)-1]
+	fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
+	return resolved
+}
+
+// InstalledMatch returns the newest installed release a partial version
+// matches, for `asdf current --json` to report what `asdf install` resolved
+// it to. A version that's installed as written, or matches nothing installed,
+// is returned as it is.
+func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
+	if !isPartialCandidate(conf, plugin, version) {
+		return version
+	}
+
+	allVersions, err := AllVersions(plugin, stdErr)
+	if err != nil {
+		return version
+	}
+
+	matches := matchingVersions(allVersions, version)
+	for i := len(matches) - 1; i >= 0; i-- {
+		if installs.IsInstalled(conf, plugin, toolversions.Parse(matches[i])) {
+			return matches[i]
 		}
 	}
-	return names
+	return version
+}
+
+// Partial versions are only resolved with `resolve_partial_versions = yes` in
+// .asdfrc, which Hatchbox sets, so asdf otherwise installs versions as written.
+func isPartialCandidate(conf config.Config, plugin plugins.Plugin, version string) bool {
+	if setting, _ := conf.GetHook("resolve_partial_versions"); setting != "yes" {
+		return false
+	}
+
+	parsed := toolversions.Parse(version)
+	return parsed.Type == "version" && version != "" && version[0] >= '0' && version[0] <= '9' &&
+		!installs.IsInstalled(conf, plugin, parsed)
+}
+
+// matchingVersions keeps the stable releases in allVersions (in list-all
+// order, oldest first) that version is a prefix of up to a "." or "-", so "3.1"
+// matches "3.1.7" but not "3.10.0", and "2.0.0" matches "2.0.0-p648".
+func matchingVersions(allVersions []string, version string) (matches []string) {
+	for _, candidate := range filterByRegex(allVersions, latestFilterRegex, false) {
+		if strings.HasPrefix(candidate, version+".") || strings.HasPrefix(candidate, version+"-") {
+			matches = append(matches, candidate)
+		}
+	}
+	return matches
 }

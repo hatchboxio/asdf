@@ -6,7 +6,10 @@ import (
 	"os"
 
 	"github.com/asdf-vm/asdf/internal/config"
+	"github.com/asdf-vm/asdf/internal/installs"
 	"github.com/asdf-vm/asdf/internal/plugins"
+	"github.com/asdf-vm/asdf/internal/toolversions"
+	"github.com/asdf-vm/asdf/internal/versions"
 )
 
 // Hatchbox fork: `asdf current --json` prints each installed plugin that has a
@@ -15,7 +18,8 @@ import (
 //	{"ruby":{"versions":["3.4.7"],"source":"/app/.ruby-version","installed":true}}
 //
 // Plugins with no version set are left out. Given a tool, only that plugin is
-// printed.
+// printed. A partial version like "24" is reported as the newest installed
+// release it matches, which is what `asdf install` resolved it to.
 type currentJSONTool struct {
 	Versions  []string `json:"versions"`
 	Source    string   `json:"source"`
@@ -46,13 +50,19 @@ func currentJSONCommand(logger *log.Logger, tool string) error {
 			continue
 		}
 
-		toolversion, found, installed := getVersionInfo(conf, plugin, currentDir)
-		if found {
-			tools[plugin.Name] = currentJSONTool{
-				Versions:  toolversion.Versions,
-				Source:    formatSource(toolversion, found),
-				Installed: installed,
-			}
+		toolversion, found, _ := getVersionInfo(conf, plugin, currentDir)
+		if !found {
+			continue
+		}
+
+		resolved := []string{}
+		for _, version := range toolversion.Versions {
+			resolved = append(resolved, versions.InstalledMatch(conf, plugin, version, os.Stderr))
+		}
+		tools[plugin.Name] = currentJSONTool{
+			Versions:  resolved,
+			Source:    formatSource(toolversion, found),
+			Installed: installs.IsInstalled(conf, plugin, toolversions.Parse(resolved[0])),
 		}
 	}
 

@@ -77,7 +77,8 @@ Code: the `update` command in `internal/cli/cli.go`.
 Prints each installed plugin that has a version set in the current directory,
 keyed by plugin name, for Hatchbox to record without parsing the table.
 Plugins with no version set are left out, and `asdf current --json ruby` prints
-only that plugin.
+only that plugin. With `resolve_partial_versions = yes`, a partial version is
+reported as the release `asdf install` resolved it to.
 
 ```json
 {"nodejs":{"versions":["22.12.0"],"source":"/home/deploy/app/current/.tool-versions","installed":true},"ruby":{"versions":["3.4.7"],"source":"/home/deploy/app/current/.ruby-version","installed":true}}
@@ -88,13 +89,34 @@ Code: `internal/cli/hatchbox_current.go`, a flag on the `current` command in
 
 ### `asdf install` adds missing plugins
 
-`asdf install` with no arguments first adds the plugin for each tool named in a
-`.tool-versions` file it reads (the current directory, its parents and the home
-directory) from the plugin index, as `asdf plugin add <name>` would. A tool the
+`asdf install` with no arguments first adds the plugin for each tool named in
+the nearest `.tool-versions` file (in the current directory or its closest
+parent) from the plugin index, as `asdf plugin add <name>` would. A tool the
 index doesn't know fails the install with `unable to add plugin <name>`.
 Plugins that are already installed aren't updated.
 
 Code: `internal/versions/hatchbox.go`, one line in `InstallAll` in
+`internal/versions/versions.go`.
+
+### Partial versions
+
+With `resolve_partial_versions = yes` in `.asdfrc`, `asdf install` resolves a
+partial version like `nodejs 24` or `ruby 3.4` to the newest stable release in
+the plugin's `list-all` that it's a prefix of, up to a `.` or `-`. So `3.1`
+matches `3.1.7` but not `3.10.0`, `2.0.0` matches `2.0.0-p648`, and release
+candidates and previews are skipped. It prints `resolved nodejs 24 to 24.11.1`.
+A version that's installed, released as written, or doesn't start with a digit
+(`system`, `lts`, `ref:...`) is installed as written, as is one that matches
+nothing.
+
+Resolution only happens at install. Shims and `asdf exec` still use the
+version as written, so an app's release should record the exact version
+`asdf current --json` reports (the newest installed release the partial
+version matches). Without the setting asdf installs versions as written, which
+the upstream tests rely on.
+
+Code: `resolvePartialVersion` and `InstalledMatch` in
+`internal/versions/hatchbox.go`, one line in `Install` in
 `internal/versions/versions.go`.
 
 ## Testing

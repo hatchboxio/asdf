@@ -112,6 +112,7 @@ func Install(conf config.Config, plugin plugins.Plugin, dir string, stdOut io.Wr
 	}
 
 	for _, version := range versions.Versions {
+		version = resolvePartialVersion(conf, plugin, version, stdErr) // Hatchbox fork
 		iErr := InstallOneVersion(conf, plugin, version, false, stdOut, stdErr)
 		var vaiErr VersionAlreadyInstalledError
 		if errors.As(iErr, &vaiErr) {
