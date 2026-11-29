@@ -14,20 +14,21 @@ import (
 	"github.com/asdf-vm/asdf/internal/versions"
 )
 
-// Hatchbox fork: `asdf current --json` prints each installed plugin that has a
-// version set in the current directory, keyed by plugin name:
-//
-//	{"ruby":{"versions":["3.4.7"],"source":"/app/.ruby-version","installed":true}}
-//
-// Plugins with no version set are left out. Given a tool, only that plugin is
-// printed. A partial version like "24" is reported as the newest installed
-// release it matches, which is what `asdf install` resolved it to.
 type currentJSONTool struct {
 	Versions  []string `json:"versions"`
 	Source    string   `json:"source"`
 	Installed bool     `json:"installed"`
 }
 
+// currentJSONCommand is the Hatchbox fork's `asdf current --json`. It prints
+// each installed plugin that has a version set in the current directory, keyed
+// by plugin name:
+//
+//	{"ruby":{"versions":["3.4.7"],"source":"/app/.ruby-version","installed":true}}
+//
+// Plugins with no version set are left out. Given a tool, only that plugin is
+// printed. A partial version like "24" is reported as the newest installed
+// release it matches, which is what `asdf install` resolved it to.
 func currentJSONCommand(logger *log.Logger, tool string) error {
 	conf, err := config.LoadConfig()
 	if err != nil {

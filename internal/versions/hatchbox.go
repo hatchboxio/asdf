@@ -37,6 +37,7 @@ func addMissingPlugins(conf config.Config, dir string, stdErr io.Writer) (failur
 		var existsErr plugins.PluginAlreadyExists
 		switch {
 		case errors.As(err, &existsErr):
+			// already installed, and left as it is
 		case err != nil && slices.Contains(toolVersionsNames, name):
 			failures = append(failures, fmt.Errorf("unable to add plugin %s: %w", name, err))
 		case err != nil:
@@ -84,11 +85,13 @@ func toolNames(conf config.Config, dir string) (toolVersionsNames, miseNames []s
 // installed, released as written, or otherwise don't start with a digit
 // (system, ref:...) are used as they are.
 func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) (string, error) {
-	if resolved, err := resolveNodeLTS(conf, plugin, version); resolved != "" || err != nil {
-		if err == nil {
-			fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
-		}
-		return resolved, err
+	resolved, err := resolveNodeLTS(conf, plugin, version)
+	if err != nil {
+		return "", err
+	}
+	if resolved != "" {
+		fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
+		return resolved, nil
 	}
 
 	if !isPartialCandidate(conf, plugin, version) {
@@ -105,7 +108,7 @@ func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version st
 		return version, nil
 	}
 
-	resolved := matches[len(matches)-1]
+	resolved = matches[len(matches)-1]
 	fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
 	return resolved, nil
 }
