@@ -131,12 +131,17 @@ partial version like `nodejs 24`, `ruby 3.4` or `latest` to the newest stable re
 the plugin's `list-all` that it's a prefix of, up to a `.` or `-`. So `3.1`
 matches `3.1.7` but not `3.10.0`, `2.0.0` matches `2.0.0-p648`, and release
 candidates and previews are skipped. It prints `resolved nodejs 24 to 24.11.1`.
-nodejs's `lts`, `lts/jod` and `lts-jod` are resolved with the plugin's own
-`asdf nodejs resolve` command (and then like a partial version, since it turns
-`lts/jod` into `22`), so they install as an exact release instead of into an
-`installs/nodejs/lts` folder that never moves on. A version that's installed,
-released as written, or otherwise doesn't start with a digit (`system`,
-`ref:...`) is installed as written, as is one that matches nothing.
+nodejs's `lts`, `lts/*`, `lts/jod` and `lts-jod` resolve to the newest release
+nodejs.org's `index.json` marks with that LTS line (honoring
+`NODEJS_ORG_MIRROR`, like asdf-nodejs), so they install as an exact release
+instead of into an `installs/nodejs/lts` folder that never moves on.
+asdf-nodejs's own `resolve` command only knows the codenames it lists by hand
+and lagged a new LTS line by weeks. An unknown codename or an unreachable index
+fails the install.
+
+A version that's installed, released as written, or otherwise doesn't start
+with a digit (`system`, `ref:...`) is installed as written, as is one that
+matches nothing.
 
 Resolution only happens at install. Shims and `asdf exec` still use the
 version as written, so an app's release should record the exact version

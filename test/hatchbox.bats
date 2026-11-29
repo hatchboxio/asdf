@@ -259,26 +259,7 @@ export A='it'\\''s'
   [[ "$output" == *"skipping missing from the mise config"* ]]
 }
 
-@test "asdf install resolves lts with the plugin's resolve command" {
-  echo "resolve_partial_versions = yes" >"$HOME/.asdfrc"
-  mkdir -p "$ASDF_DIR/plugins/dummy/lib/commands"
-  cat >"$ASDF_DIR/plugins/dummy/lib/commands/command-resolve" <<'SCRIPT'
-#!/usr/bin/env bash
-[ "$1" = "lts/iron" ] && echo "1" || echo "$1"
-SCRIPT
-  chmod +x "$ASDF_DIR/plugins/dummy/lib/commands/command-resolve"
-  echo "dummy lts/iron" >"$PROJECT_DIR/.tool-versions"
-
-  run asdf install
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"resolved dummy lts/iron to 1.1.0"* ]]
-  [ -f "$ASDF_DIR/installs/dummy/1.1.0/version" ]
-
-  run --separate-stderr asdf current --json
-  [ "$output" = '{"dummy":{"versions":["1.1.0"],"source":"'"$PROJECT_DIR"'/.tool-versions","installed":true}}' ]
-}
-
-@test "asdf install keeps lts as written when the plugin can't resolve it" {
+@test "asdf install keeps lts as written for plugins other than nodejs" {
   echo "resolve_partial_versions = yes" >"$HOME/.asdfrc"
   echo "dummy lts" >"$PROJECT_DIR/.tool-versions"
 

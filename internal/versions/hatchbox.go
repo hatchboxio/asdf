@@ -1,13 +1,16 @@
 package versions
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
+	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/asdf-vm/asdf/internal/config"
 	"github.com/asdf-vm/asdf/internal/installs"
@@ -79,25 +82,31 @@ func toolNames(conf config.Config, dir string) (toolVersionsNames, miseNames []s
 // newest stable release it matches, like "24.11.1". Versions that are
 // installed, released as written, or otherwise don't start with a digit
 // (system, ref:...) are used as they are.
-func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
-	written := version
-	if alias, ok := resolveAlias(conf, plugin, version, stdErr); ok {
-		version = alias
-	}
-
-	if isPartialCandidate(conf, plugin, version) {
-		allVersions, err := AllVersions(plugin, stdErr)
-		if err == nil && !slices.Contains(allVersions, version) {
-			if matches := matchingVersions(allVersions, version); len(matches) > 0 {
-				version = matches[len(matches)-1]
-			}
+func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) (string, error) {
+	if resolved, ok, err := resolveNodeLTS(conf, plugin, version); ok || err != nil {
+		if err == nil {
+			fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
 		}
+		return resolved, err
 	}
 
-	if version != written {
-		fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, written, version)
+	if !isPartialCandidate(conf, plugin, version) {
+		return version, nil
 	}
-	return version
+
+	allVersions, err := AllVersions(plugin, stdErr)
+	if err != nil || slices.Contains(allVersions, version) {
+		return version, nil
+	}
+
+	matches := matchingVersions(allVersions, version)
+	if len(matches) == 0 {
+		return version, nil
+	}
+
+	resolved := matches[len(matches)-1]
+	fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
+	return resolved, nil
 }
 
 // InstalledMatch returns the newest installed release a partial version
@@ -105,25 +114,102 @@ func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version st
 // it to. A version that's installed as written, or matches nothing installed,
 // is returned as it is.
 func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
-	written := version
-	if alias, ok := resolveAlias(conf, plugin, version, stdErr); ok {
-		if installs.IsInstalled(conf, plugin, toolversions.Parse(alias)) {
-			return alias
+	if resolved, ok, _ := resolveNodeLTS(conf, plugin, version); ok {
+		if installs.IsInstalled(conf, plugin, toolversions.Parse(resolved)) {
+			return resolved
 		}
-		version = alias
+		return version
 	}
 
-	if isPartialCandidate(conf, plugin, version) {
-		if allVersions, err := AllVersions(plugin, stdErr); err == nil {
-			matches := matchingVersions(allVersions, version)
-			for i := len(matches) - 1; i >= 0; i-- {
-				if installs.IsInstalled(conf, plugin, toolversions.Parse(matches[i])) {
-					return matches[i]
-				}
-			}
+	if !isPartialCandidate(conf, plugin, version) {
+		return version
+	}
+
+	allVersions, err := AllVersions(plugin, stdErr)
+	if err != nil {
+		return version
+	}
+
+	matches := matchingVersions(allVersions, version)
+	for i := len(matches) - 1; i >= 0; i-- {
+		if installs.IsInstalled(conf, plugin, toolversions.Parse(matches[i])) {
+			return matches[i]
 		}
 	}
-	return written
+	return version
+}
+
+// resolveNodeLTS resolves nodejs's "lts", "lts/jod" or "lts-jod" to the
+// newest release nodejs.org marks with that LTS line, so it's installed as an
+// exact release rather than into a folder named "lts" that never moves on.
+// asdf-nodejs's own resolve command only knows the codenames it lists by
+// hand. NODEJS_ORG_MIRROR is honored like asdf-nodejs does.
+func resolveNodeLTS(conf config.Config, plugin plugins.Plugin, version string) (resolved string, ok bool, err error) {
+	if plugin.Name != "nodejs" || !resolvingPartialVersions(conf) {
+		return "", false, nil
+	}
+
+	codename, isLTS := ltsCodename(version)
+	if !isLTS {
+		return "", false, nil
+	}
+
+	mirror := os.Getenv("NODEJS_ORG_MIRROR")
+	if mirror == "" {
+		mirror = "https://nodejs.org/dist"
+	}
+	resolved, err = newestNodeLTS(strings.TrimSuffix(mirror, "/")+"/index.json", codename)
+	if err != nil {
+		return "", false, fmt.Errorf("unable to resolve nodejs %s: %w", version, err)
+	}
+	return resolved, true, nil
+}
+
+// ltsCodename returns the LTS line an "lts", "lts/*", "lts/jod" or "lts-jod"
+// version names, empty for the newest one
+func ltsCodename(version string) (codename string, isLTS bool) {
+	query := strings.ToLower(version)
+	switch {
+	case query == "lts" || query == "lts/*":
+		return "", true
+	case strings.HasPrefix(query, "lts/") || strings.HasPrefix(query, "lts-"):
+		return query[4:], query[4:] != ""
+	default:
+		return "", false
+	}
+}
+
+// newestNodeLTS returns the newest release in a nodejs.org index.json (newest
+// first) on the LTS line codename, or on any LTS line when codename is empty
+func newestNodeLTS(url, codename string) (string, error) {
+	client := http.Client{Timeout: 30 * time.Second}
+	response, err := client.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%s returned %s", url, response.Status)
+	}
+
+	var releases []struct {
+		Version string `json:"version"`
+		LTS     any    `json:"lts"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&releases); err != nil {
+		return "", fmt.Errorf("unable to read %s: %w", url, err)
+	}
+
+	for _, release := range releases {
+		line, isLTS := release.LTS.(string)
+		if isLTS && (codename == "" || strings.EqualFold(line, codename)) {
+			return strings.TrimPrefix(release.Version, "v"), nil
+		}
+	}
+	if codename == "" {
+		return "", fmt.Errorf("no LTS release in %s", url)
+	}
+	return "", fmt.Errorf("no LTS line named %s in %s", codename, url)
 }
 
 // Partial versions are only resolved with `resolve_partial_versions = yes` in
@@ -131,32 +217,6 @@ func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, s
 func resolvingPartialVersions(conf config.Config) bool {
 	setting, _ := conf.GetHook("resolve_partial_versions")
 	return setting == "yes"
-}
-
-// resolveAlias resolves an alias like nodejs's "lts", "lts/iron" or
-// "lts-iron" with the plugin's own `resolve` command, which asdf-nodejs has,
-// so it's installed as an exact release rather than into a folder named "lts"
-// that never moves on. It's only used when the command prints a version that
-// starts with a digit, which may itself be partial: asdf-nodejs resolves
-// "lts/jod" to "22".
-func resolveAlias(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) (string, bool) {
-	if !resolvingPartialVersions(conf) || !strings.HasPrefix(version, "lts") {
-		return "", false
-	}
-
-	path, err := plugin.ExtensionCommandPath("resolve")
-	if err != nil {
-		return "", false
-	}
-
-	cmd := exec.Command(path, version)
-	cmd.Stderr = stdErr
-	output, err := cmd.Output()
-	resolved := strings.TrimSpace(string(output))
-	if err != nil || resolved == "" || resolved[0] < '0' || resolved[0] > '9' {
-		return "", false
-	}
-	return resolved, true
 }
 
 func isPartialCandidate(conf config.Config, plugin plugins.Plugin, version string) bool {
