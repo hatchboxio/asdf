@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,28 +75,29 @@ func toolNames(conf config.Config, dir string) (toolVersionsNames, miseNames []s
 }
 
 // resolvePartialVersion is the Hatchbox fork's `asdf install` step that turns
-// a partial version like "24", "3.4" or "latest" into the newest stable
-// release it matches, like "24.11.1". Versions that are installed, released as
-// written, or don't start with a digit (system, lts, ref:...) are used as they
-// are.
+// a partial version like "24", "3.4" or "latest", or nodejs's "lts", into the
+// newest stable release it matches, like "24.11.1". Versions that are
+// installed, released as written, or otherwise don't start with a digit
+// (system, ref:...) are used as they are.
 func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
-	if !isPartialCandidate(conf, plugin, version) {
-		return version
+	written := version
+	if alias, ok := resolveAlias(conf, plugin, version, stdErr); ok {
+		version = alias
 	}
 
-	allVersions, err := AllVersions(plugin, stdErr)
-	if err != nil || slices.Contains(allVersions, version) {
-		return version
+	if isPartialCandidate(conf, plugin, version) {
+		allVersions, err := AllVersions(plugin, stdErr)
+		if err == nil && !slices.Contains(allVersions, version) {
+			if matches := matchingVersions(allVersions, version); len(matches) > 0 {
+				version = matches[len(matches)-1]
+			}
+		}
 	}
 
-	matches := matchingVersions(allVersions, version)
-	if len(matches) == 0 {
-		return version
+	if version != written {
+		fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, written, version)
 	}
-
-	resolved := matches[len(matches)-1]
-	fmt.Fprintf(stdErr, "resolved %s %s to %s\n", plugin.Name, version, resolved)
-	return resolved
+	return version
 }
 
 // InstalledMatch returns the newest installed release a partial version
@@ -103,28 +105,62 @@ func resolvePartialVersion(conf config.Config, plugin plugins.Plugin, version st
 // it to. A version that's installed as written, or matches nothing installed,
 // is returned as it is.
 func InstalledMatch(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) string {
-	if !isPartialCandidate(conf, plugin, version) {
-		return version
+	written := version
+	if alias, ok := resolveAlias(conf, plugin, version, stdErr); ok {
+		if installs.IsInstalled(conf, plugin, toolversions.Parse(alias)) {
+			return alias
+		}
+		version = alias
 	}
 
-	allVersions, err := AllVersions(plugin, stdErr)
-	if err != nil {
-		return version
-	}
-
-	matches := matchingVersions(allVersions, version)
-	for i := len(matches) - 1; i >= 0; i-- {
-		if installs.IsInstalled(conf, plugin, toolversions.Parse(matches[i])) {
-			return matches[i]
+	if isPartialCandidate(conf, plugin, version) {
+		if allVersions, err := AllVersions(plugin, stdErr); err == nil {
+			matches := matchingVersions(allVersions, version)
+			for i := len(matches) - 1; i >= 0; i-- {
+				if installs.IsInstalled(conf, plugin, toolversions.Parse(matches[i])) {
+					return matches[i]
+				}
+			}
 		}
 	}
-	return version
+	return written
 }
 
 // Partial versions are only resolved with `resolve_partial_versions = yes` in
 // .asdfrc, which Hatchbox sets, so asdf otherwise installs versions as written.
+func resolvingPartialVersions(conf config.Config) bool {
+	setting, _ := conf.GetHook("resolve_partial_versions")
+	return setting == "yes"
+}
+
+// resolveAlias resolves an alias like nodejs's "lts", "lts/iron" or
+// "lts-iron" with the plugin's own `resolve` command, which asdf-nodejs has,
+// so it's installed as an exact release rather than into a folder named "lts"
+// that never moves on. It's only used when the command prints a version that
+// starts with a digit, which may itself be partial: asdf-nodejs resolves
+// "lts/jod" to "22".
+func resolveAlias(conf config.Config, plugin plugins.Plugin, version string, stdErr io.Writer) (string, bool) {
+	if !resolvingPartialVersions(conf) || !strings.HasPrefix(version, "lts") {
+		return "", false
+	}
+
+	path, err := plugin.ExtensionCommandPath("resolve")
+	if err != nil {
+		return "", false
+	}
+
+	cmd := exec.Command(path, version)
+	cmd.Stderr = stdErr
+	output, err := cmd.Output()
+	resolved := strings.TrimSpace(string(output))
+	if err != nil || resolved == "" || resolved[0] < '0' || resolved[0] > '9' {
+		return "", false
+	}
+	return resolved, true
+}
+
 func isPartialCandidate(conf config.Config, plugin plugins.Plugin, version string) bool {
-	if setting, _ := conf.GetHook("resolve_partial_versions"); setting != "yes" {
+	if !resolvingPartialVersions(conf) {
 		return false
 	}
 
