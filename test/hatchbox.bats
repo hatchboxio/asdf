@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# shellcheck disable=SC2016,SC2164
+# shellcheck disable=SC1007,SC2016,SC2164,SC2209
 #
 # Hatchbox fork: shims load .asdf-vars and find asdf without it on PATH, `asdf
 # vars` prints the vars as shell, and `asdf current --json` prints versions.

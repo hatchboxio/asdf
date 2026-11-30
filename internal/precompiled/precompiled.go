@@ -53,8 +53,10 @@ const smokeTest = `%w(openssl zlib socket digest/sha2).each { |lib| require lib 
 var (
 	// Client downloads releases. Tests replace it.
 	Client = &http.Client{Timeout: 10 * time.Minute}
-	// GOOS and GOARCH pick the release platform. Tests replace them.
-	GOOS, GOARCH = runtime.GOOS, runtime.GOARCH
+	// GOOS picks the release platform's OS. Tests replace it.
+	GOOS = runtime.GOOS
+	// GOARCH picks the release platform's architecture. Tests replace it.
+	GOARCH = runtime.GOARCH
 	// RetryDelays are the waits between download attempts. Tests shorten them.
 	RetryDelays = []time.Duration{2 * time.Second, 10 * time.Second}
 
