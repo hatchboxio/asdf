@@ -45,9 +45,13 @@ jobs:
             exit 0
           fi
 
-          if ! git rebase --onto "$latest" "$base" hatchbox; then
+          # Rebase from the newest upstream commit the branch already has, not
+          # from $base: when upstream master was merged into hatchbox, rebasing
+          # from the tag replays upstream's own commits and can conflict.
+          upstream=$(git merge-base HEAD "$latest")
+          if ! git rebase --onto "$latest" "$upstream" hatchbox; then
             git rebase --abort
-            echo "failure=Rebasing the hatchbox branch onto $latest conflicts. Rebase by hand with \`git rebase --onto $latest $base hatchbox\`, run scripts/hatchbox/test.bash, force-push, then run the Hatchbox release workflow." >> "$GITHUB_OUTPUT"
+            echo "failure=Rebasing the hatchbox branch onto $latest conflicts. Rebase by hand with \`git rebase --onto $latest $upstream hatchbox\`, run scripts/hatchbox/test.bash, force-push, then run the Hatchbox release workflow." >> "$GITHUB_OUTPUT"
             exit 1
           fi
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
